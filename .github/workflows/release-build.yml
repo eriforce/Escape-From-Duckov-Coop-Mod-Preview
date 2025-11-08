@@ -1,0 +1,40 @@
+name: Build Release Package
+
+on:
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Publish EscapeFromDuckovCoopMod
+        working-directory: EscapeFromDuckovCoopMod
+        run: |
+          msbuild EscapeFromDuckovCoopMod.csproj /restore /t:Publish /p:Configuration=Release /p:RuntimeIdentifier=win-x64 /p:SelfContained=false /p:PublishDir=..\publish\win-x64\
+
+      - name: Archive publish output
+        run: |
+          $publishDir = Resolve-Path .\publish\win-x64
+          $archivePath = "EscapeFromDuckovCoopMod-win-x64.zip"
+          if (Test-Path $archivePath) {
+            Remove-Item $archivePath -Force
+          }
+          Compress-Archive -Path "$publishDir\*" -DestinationPath $archivePath
+
+      - name: Upload release asset
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: EscapeFromDuckovCoopMod-win-x64.zip
