@@ -1,6 +1,7 @@
 <Project>
     <PropertyGroup>
-    <DUCKOV_DATA_DIRECTORY>$(MSBuildProjectDirectory)</DUCKOV_DATA_DIRECTORY>
+        <DUCKOV_DATA_DIRECTORY Condition="Exists('$(MSBuildThisFileDirectory)Managed')">$(MSBuildThisFileDirectory)</DUCKOV_DATA_DIRECTORY>
+        <DUCKOV_DATA_DIRECTORY Condition="'$(DUCKOV_DATA_DIRECTORY)' == ''">$(MSBuildProjectDirectory)</DUCKOV_DATA_DIRECTORY>
         <DUCKOV_GAME_MANAGED>$(DUCKOV_DATA_DIRECTORY)\Managed</DUCKOV_GAME_MANAGED>
     </PropertyGroup>
 
