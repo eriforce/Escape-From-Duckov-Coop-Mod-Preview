@@ -74,7 +74,7 @@ public static class Patch_Item_Drop
             w.Put((byte)Op.ITEM_SPAWN);
             w.Put((uint)0); // token=0，表示主机自发
             var id = ItemTool.AllocateDropId();
-            COOPManager.ItemHandle.serverDroppedItems[id] = item;
+            COOPManager.ItemHandle.RegisterServerDrop(id, item);
             w.Put(id);
             w.PutV3cm(pos);
             w.PutDir(dropDirection);

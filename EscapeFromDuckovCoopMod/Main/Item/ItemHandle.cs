@@ -14,19 +14,29 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU Affero General Public License for more details.
 
+using System;
+using System.Collections.Generic;
 using ItemStatsSystem;
+using static EscapeFromDuckovCoopMod.LootNet;
 using Object = UnityEngine.Object;
 
 namespace EscapeFromDuckovCoopMod;
 
 public class ItemHandle
 {
+    public sealed class ServerDropEntry
+    {
+        public Item Item;
+        public ItemSnapshot Snapshot;
+        public readonly HashSet<string> PendingClaimers = new(StringComparer.Ordinal);
+    }
+
     public readonly HashSet<Item> _clientSpawnByServerItems = new(); // 客户端：标记“来自主机的生成”，防止 Prefix 误发请求
     public readonly HashSet<Item> _serverSpawnedFromClientItems = new(); // 主机：标记“来自客户端请求的生成”，防止 Postfix 二次广播
     public readonly Dictionary<uint, Item> clientDroppedItems = new(); // 客户端记录（可用于拾取等后续）
     public readonly HashSet<uint> pendingLocalDropTokens = new();
     public readonly Dictionary<uint, Item> pendingTokenItems = new(); // 客户端：本地丢物时记录 token -> item
-    public readonly Dictionary<uint, Item> serverDroppedItems = new(); // 主机记录
+    public readonly Dictionary<uint, ServerDropEntry> serverDroppedItems = new(); // 主机记录
     private NetService Service => NetService.Instance;
 
     private bool IsServer => Service != null && Service.IsServer;
@@ -54,7 +64,7 @@ public class ItemHandle
 
         // 分配唯一 id，入表
         var id = ItemTool.AllocateDropId();
-        ItemTool.serverDroppedItems[id] = item;
+    RegisterServerDrop(id, item);
 
 
         if (agent && agent.gameObject) ItemTool.AddNetDropTag(agent.gameObject, id);
@@ -126,29 +136,27 @@ public class ItemHandle
     {
         if (!IsServer) return;
         var id = r.GetUInt();
-        if (!serverDroppedItems.TryGetValue(id, out var item) || item == null)
-            return; // 可能已经被别人拿走
-
-        // 从映射表移除，并销毁场景 agent（若仍存在）
-        serverDroppedItems.Remove(id);
-        try
+        if (!serverDroppedItems.TryGetValue(id, out var entry) || entry == null)
         {
-            var agent = item.ActiveAgent;
-            if (agent != null && agent.gameObject != null)
-                Object.Destroy(agent.gameObject);
-        }
-        catch (Exception e)
-        {
-            Debug.LogWarning($"[ITEM] 服务器销毁 agent 异常: {e.Message}");
+            SendDespawnToPeer(peer, id);
+            return;
         }
 
-        // 广播 DESPAWN
-        var w = writer;
-        if (w == null) return;
-        w.Reset();
-        w.Put((byte)Op.ITEM_DESPAWN);
-        w.Put(id);
-        CoopTool.BroadcastReliable(w);
+        var playerId = Service?.GetPlayerId(peer);
+        if (string.IsNullOrEmpty(playerId))
+            return;
+
+        SyncActiveClaimers(entry);
+
+        if (!entry.PendingClaimers.Remove(playerId))
+        {
+            SendDespawnToPeer(peer, id);
+            return;
+        }
+
+        SyncActiveClaimers(entry);
+        SendDespawnToPeer(peer, id);
+        TryFinalizeDrop(id, entry);
     }
 
     public void HandleItemDespawn(NetPacketReader r)
@@ -169,5 +177,112 @@ public class ItemHandle
                 Debug.LogWarning($"[ITEM] 客户端销毁 agent 异常: {e.Message}");
             }
         }
+    }
+
+    public void HandleHostPickup(uint id)
+    {
+        if (!IsServer) return;
+        if (!serverDroppedItems.TryGetValue(id, out var entry) || entry == null)
+            return;
+
+        DestroyItemAgent(entry.Item);
+        entry.Item = null;
+
+        var hostId = Service?.GetPlayerId(null);
+        if (!string.IsNullOrEmpty(hostId))
+            entry.PendingClaimers.Remove(hostId);
+
+        SyncActiveClaimers(entry);
+        TryFinalizeDrop(id, entry);
+    }
+
+    public void RegisterServerDrop(uint id, Item item)
+    {
+        if (!IsServer || item == null) return;
+        var entry = CreateServerDropEntry(item);
+        serverDroppedItems[id] = entry;
+    }
+
+    private ServerDropEntry CreateServerDropEntry(Item item)
+    {
+        var entry = new ServerDropEntry
+        {
+            Item = item,
+            Snapshot = ItemTool.MakeSnapshot(item)
+        };
+
+        entry.PendingClaimers.UnionWith(GetCurrentPlayerIdSet());
+        if (entry.PendingClaimers.Count == 0)
+        {
+            var fallback = Service?.GetPlayerId(null) ?? "Host";
+            if (!string.IsNullOrEmpty(fallback))
+                entry.PendingClaimers.Add(fallback);
+        }
+        return entry;
+    }
+
+    private HashSet<string> GetCurrentPlayerIdSet()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        var svc = Service;
+        if (svc == null) return result;
+
+        var hostId = svc.GetPlayerId(null);
+        if (!string.IsNullOrEmpty(hostId))
+            result.Add(hostId);
+
+        if (svc.playerStatuses != null)
+        {
+            foreach (var peer in svc.playerStatuses.Keys)
+            {
+                var pid = svc.GetPlayerId(peer);
+                if (!string.IsNullOrEmpty(pid))
+                    result.Add(pid);
+            }
+        }
+
+        return result;
+    }
+
+    private void SyncActiveClaimers(ServerDropEntry entry)
+    {
+        if (entry == null) return;
+        var active = GetCurrentPlayerIdSet();
+        entry.PendingClaimers.RemoveWhere(id => !active.Contains(id));
+    }
+
+    private void TryFinalizeDrop(uint id, ServerDropEntry entry)
+    {
+        if (entry == null) return;
+        if (entry.PendingClaimers.Count > 0) return;
+
+        DestroyItemAgent(entry.Item);
+        serverDroppedItems.Remove(id);
+    }
+
+    private static void DestroyItemAgent(Item item)
+    {
+        if (item == null) return;
+        try
+        {
+            var agent = item.ActiveAgent;
+            if (agent != null && agent.gameObject != null)
+                Object.Destroy(agent.gameObject);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[ITEM] 销毁 agent 异常: {e.Message}");
+        }
+    }
+
+    private void SendDespawnToPeer(NetPeer peer, uint id)
+    {
+        if (peer == null) return;
+        var w = writer;
+        if (w == null) return;
+        w.Reset();
+        w.Put((byte)Op.ITEM_DESPAWN);
+        w.Put(id);
+        peer.Send(w, DeliveryMethod.ReliableOrdered);
     }
 }

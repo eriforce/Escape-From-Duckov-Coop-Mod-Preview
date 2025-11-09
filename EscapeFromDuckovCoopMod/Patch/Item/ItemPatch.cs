@@ -56,25 +56,8 @@ public static class Patch_Item_Pickup_NotifyAdded
         }
 
         // —— 主机逻辑：主机自己捡起主机表里的掉落，则直接移除并广播 DESPAWN
-        if (mod.IsServer && TryFindId(COOPManager.ItemHandle.serverDroppedItems, __instance, out var sid))
-        {
-            COOPManager.ItemHandle.serverDroppedItems.Remove(sid);
-
-            try
-            {
-                var ag = __instance.ActiveAgent;
-                if (ag && ag.gameObject) Object.Destroy(ag.gameObject);
-            }
-            catch
-            {
-            }
-
-            var w = mod.writer;
-            w.Reset();
-            w.Put((byte)Op.ITEM_DESPAWN);
-            w.Put(sid);
-            mod.netManager.SendToAll(w, DeliveryMethod.ReliableOrdered);
-        }
+        if (mod.IsServer && TryFindServerId(COOPManager.ItemHandle.serverDroppedItems, __instance, out var sid))
+            COOPManager.ItemHandle.HandleHostPickup(sid);
     }
 
     // 小工具：ReferenceEquals 扫描映射
@@ -86,6 +69,22 @@ public static class Patch_Item_Pickup_NotifyAdded
                 id = kv.Key;
                 return true;
             }
+
+        id = 0;
+        return false;
+    }
+
+    private static bool TryFindServerId(Dictionary<uint, ItemHandle.ServerDropEntry> dict, Item item, out uint id)
+    {
+        foreach (var kv in dict)
+        {
+            var entry = kv.Value;
+            if (entry?.Item != null && ReferenceEquals(entry.Item, item))
+            {
+                id = kv.Key;
+                return true;
+            }
+        }
 
         id = 0;
         return false;

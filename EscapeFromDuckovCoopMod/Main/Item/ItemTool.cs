@@ -26,7 +26,7 @@ public static class ItemTool
 
     public static uint nextLocalDropToken = 1; // 客户端本地 token（用来忽略自己 echo 回来的 SPAWN）
 
-    public static readonly Dictionary<uint, Item> serverDroppedItems = COOPManager.ItemHandle.serverDroppedItems; // 主机记录
+    public static readonly Dictionary<uint, ItemHandle.ServerDropEntry> serverDroppedItems = COOPManager.ItemHandle.serverDroppedItems; // 主机记录
     public static readonly Dictionary<uint, Item> clientDroppedItems = COOPManager.ItemHandle.clientDroppedItems; // 客户端记录（可用于拾取等后续）
 
     public static bool _serverApplyingLoot; // 主机：处理客户端请求时抑制 Postfix 二次广播

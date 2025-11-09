@@ -305,7 +305,7 @@ public static class Patch_Inventory_NotifyContentChanged
         }
 
         // --- 主机 ---
-        if (TryFindId(COOPManager.ItemHandle.serverDroppedItems, item, out var sid))
+        if (TryFindServerId(COOPManager.ItemHandle.serverDroppedItems, item, out var sid))
         {
             ServerDespawn(mod, sid);
             return;
@@ -323,17 +323,9 @@ public static class Patch_Inventory_NotifyContentChanged
         mod.connectedPeer?.Send(w, DeliveryMethod.ReliableOrdered);
     }
 
-    private static void ServerDespawn(ModBehaviourF mod, uint id)
+    private static void ServerDespawn(ModBehaviourF _, uint id)
     {
-        if (COOPManager.ItemHandle.serverDroppedItems.TryGetValue(id, out var it) && it != null)
-            LocalDestroyAgent(it);
-        COOPManager.ItemHandle.serverDroppedItems.Remove(id);
-
-        var w = mod.writer;
-        w.Reset();
-        w.Put((byte)Op.ITEM_DESPAWN);
-        w.Put(id);
-        mod.netManager.SendToAll(w, DeliveryMethod.ReliableOrdered);
+        COOPManager.ItemHandle.HandleHostPickup(id);
     }
 
     private static void LocalDestroyAgent(Item it)
@@ -361,6 +353,22 @@ public static class Patch_Inventory_NotifyContentChanged
                 id = kv.Key;
                 return true;
             }
+
+        id = 0;
+        return false;
+    }
+
+    private static bool TryFindServerId(Dictionary<uint, ItemHandle.ServerDropEntry> dict, Item it, out uint id)
+    {
+        foreach (var kv in dict)
+        {
+            var entry = kv.Value;
+            if (entry?.Item != null && ReferenceEquals(entry.Item, it))
+            {
+                id = kv.Key;
+                return true;
+            }
+        }
 
         id = 0;
         return false;
